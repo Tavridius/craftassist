@@ -147,6 +147,16 @@ def render_index(request: Request, path: str, *, title: str | None = None,
         s = s.replace("</head>",
                       f'  <script type="application/ld+json">{block}</script>\n</head>', 1)
 
+    if path.startswith("/map") and request.query_params.get("miniapp") == "1":
+        # Telegram передаёт данные запуска во фрагменте URL. Счётчик сайта
+        # отправляет location.href целиком, поэтому здесь его не подключаем.
+        s = _sub(r"<!-- Yandex\.Metrika counter -->.*?<!-- /Yandex\.Metrika counter -->", "", s)
+        s = s.replace('<html lang="ru">', '<html lang="ru" class="mini-map on-map">', 1)
+        s = s.replace("</head>", '<meta name="robots" content="noindex">\n'
+                      '<script src="https://telegram.org/js/telegram-web-app.js?65"></script>\n'
+                      '</head>', 1)
+        return HTMLResponse(s, headers={"Cache-Control": "no-store"})
+
     if seo_html:
         # серверный контент-блок под конкретный роут: SPA-шелл у всех страниц
         # одинаков, поэтому без этого краулер видит на /builds текст главной.

@@ -3,6 +3,8 @@ const BASE = "";                       // приложение на корне �
 const api = (p) => `${BASE}/api${p}`;
 const asset = (p) => (p ? `${BASE}/${p}` : "");
 const PERK_MAX = 5;   // максимум навыка крафта в игре (зеркало hideout.PERK_MAX)
+const miniMap = document.documentElement.classList.contains("mini-map");
+const mapTelegram = miniMap && window.Telegram?.WebApp;
 
 // ---------- Я.Метрика: целевые действия ----------
 // Цели-«JavaScript-событие» в счётчике 110585101: signup (регистрация) / login (вход).
@@ -79,6 +81,11 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) ymSea
 // ---------- History API-роутинг: реальные пути вместо #hash ----------
 // navigate(path) — переход по SPA (pushState), route() читает location.pathname.
 function navigate(path, { replace = false } = {}) {
+  if (miniMap && (path === "/map" || path.startsWith("/map/"))) {
+    const url = new URL(path, location.origin);
+    url.searchParams.set("miniapp", "1");
+    path = url.pathname + url.search;
+  }
   ymSearchFlush();             // ушли с поиска — запрос считаем итоговым
   const cur = location.pathname + location.search;
   if (path === cur) { route(); return; }
@@ -153,6 +160,7 @@ function escapeHtml(s) {
 
 // ---------- часы в шапке ----------
 (function clock() {
+  if (miniMap) return;
   const el = $("clock");
   const p = (n) => String(n).padStart(2, "0");
   const tick = () => {
@@ -165,7 +173,7 @@ function escapeHtml(s) {
 
 // ---------- health → шапка + режим ----------
 let API_IS_DEMO = true;
-fetch(api("/health")).then((r) => r.json()).then((h) => {
+if (!miniMap) fetch(api("/health")).then((r) => r.json()).then((h) => {
   API_IS_DEMO = !!h.demo;
   $("statItems").textContent = fmt(h.items);
   $("statRecipes").textContent = fmt(h.craft_results);
@@ -517,6 +525,7 @@ document.addEventListener("click", (e) => {
 });
 
 (function authInit() {
+  if (miniMap) return;
   const hash = new URLSearchParams(location.hash.slice(1));
   const marker = hash.get("auth");
   const resetQ = new URLSearchParams(location.search).get("reset");
@@ -2531,7 +2540,7 @@ document.addEventListener("visibilitychange", () => {
 
 // Виджет рисуем сразу, не дожидаясь /me: сообщения читают все, форму дошлёт
 // chatAuthChanged() из loadAuth().
-chatDockRender();
+if (!miniMap) chatDockRender();
 
 // ---------- полный аукцион: живые лоты и история продаж любого предмета ----------
 const marketState = { itemId: null };
@@ -6857,15 +6866,16 @@ async function openMap(territoryId, bubblesOnly = false) {
   page.innerHTML = `<div class="mapmod"><div class="spinner">// ЗАГРУЗКА КАРТЫ</div></div>`;
   window.scrollTo(0, 0);
   const want = bubblesOnly ? bubblesPath : (territoryId ? `/map/${territoryId}` : "/map");
+  const showLocations = miniMap && !territoryId;
   try {
-    if (!mapMeta) {
-      [mapMeta] = await Promise.all([
-        fetch(api("/map/meta")).then((r) => r.json()),
-        ensureLeaflet(),
-      ]);
-    } else {
-      await ensureLeaflet();
-    }
+    const [meta] = await Promise.all([
+      mapMeta || fetch(api("/map/meta")).then(r => {
+        if (!r.ok) throw new Error(r.status);
+        return r.json();
+      }),
+      showLocations ? null : ensureLeaflet(),
+    ]);
+    mapMeta = meta;
   } catch (e) {
     if (epoch === mapEpoch && location.pathname === want)
       page.innerHTML = `<div class="mapmod"><div class="empty">[!] КАРТА НЕДОСТУПНА</div></div>`;
@@ -6873,6 +6883,7 @@ async function openMap(territoryId, bubblesOnly = false) {
   }
   MAP_CATS = mapMeta.categories || [];
   if (epoch !== mapEpoch || location.pathname !== want) return;
+  if (showLocations) { renderMiniLocations(); return; }
   const terr = territoryId
     && (mapMeta.territories || []).find((t) => t.id === territoryId && t.bbox);
   // /map/limansk — прежний id Любеча-3 (до 28.10.2026)
@@ -6911,7 +6922,9 @@ function makeTileMap(layerMeta, viewBoundsPx, elId = "mapView") {
   map.setMinZoom(Math.min(fitZoom, layerMeta.max_zoom));
   map.setMaxZoom(layerMeta.max_zoom);
   map.fitBounds(bounds);
-  mapCleanup = () => { map.remove(); };
+  const resize = miniMap && new ResizeObserver(() => map.invalidateSize({ pan: false }));
+  if (resize) resize.observe(map.getContainer());
+  mapCleanup = () => { if (resize) resize.disconnect(); map.remove(); };
   // обратная проекция: latlng → нативные px слоя (для расстановки/сохранения меток)
   const toPx = (latlng) => {
     const p = map.project(latlng, layerMeta.max_zoom);
@@ -7089,6 +7102,30 @@ function wireMarkerScale(map, maxZoom) {
   upd();
 }
 
+function renderMiniLocations() {
+  const { max_zoom, min_zoom, tile_size, tile_url } = mapMeta.detail;
+  const cards = mapMeta.territories.filter(t => t.bbox).map(t => {
+    const [left, top, right, bottom] = t.bbox;
+    // Тайлу в превью соответствует участок внутри выбранной локации.
+    const zoom = Math.max(min_zoom, Math.min(max_zoom,
+      max_zoom - Math.floor(Math.log2(Math.min(right - left, bottom - top) / tile_size))));
+    const span = tile_size * 2 ** (max_zoom - zoom);
+    const tile = tile_url.replace("{z}", zoom)
+      .replace("{x}", Math.floor((left + right) / (2 * span)))
+      .replace("{y}", Math.floor((top + bottom) / (2 * span)));
+    return `<a class="loc-card" href="/map/${encodeURIComponent(t.id)}?miniapp=1">
+      <img src="${escapeHtml(asset(tile))}" alt="">
+      <span class="loc-name">${escapeHtml(t.name)}</span>
+      ${t.closed ? '<span class="loc-status">Закрыта в игре</span>' : ""}
+    </a>`;
+  });
+  page.innerHTML = `<section class="loc-picker">
+    <h1>Карты локаций</h1>
+    <nav class="loc-grid" aria-label="Локации">${cards.join("")}</nav>
+    <a class="loc-bubbles" href="${bubblesPath}?miniapp=1">Карта пузырей Любеча <span aria-hidden="true">›</span></a>
+  </section>`;
+}
+
 function renderWorldMap() {
   const g = mapMeta.global;
   page.innerHTML = `<div class="mapmod">
@@ -7120,7 +7157,7 @@ function renderTerritory(terr) {
   page.innerHTML = `<div class="mapmod">
     <div class="section-head">
       <div class="section-title">▸ КАРТА · ${escapeHtml(terr.name.toUpperCase())}${terr.closed ? " · ЗАКРЫТО" : ""}</div>
-      <div class="section-note"><a href="/map" class="map-back">◂ К ГЛОБАЛЬНОЙ КАРТЕ</a></div>
+      <div class="section-note"><a href="${miniMap ? "/map?miniapp=1" : "/map"}" class="map-back">${miniMap ? "‹ Все локации" : "◂ К ГЛОБАЛЬНОЙ КАРТЕ"}</a></div>
     </div>
     ${terr.id === "lyubech" ? `<p class="map-layer-link"><a class="map-back" href="${bubblesPath}">Карта пространственных пузырей</a></p>` : ""}
     <div class="map-filters" id="mapFilters"></div>
@@ -10268,6 +10305,17 @@ function migrateLegacyHash() {
 }
 
 function route() {
+  if (miniMap) {
+    const path = location.pathname;
+    const bubbles = path === bubblesPath;
+    const territory = path.split("/")[2];
+    if (mapTelegram && mapTelegram.isVersionAtLeast("6.1")) {
+      if (territory) mapTelegram.BackButton.show();
+      else mapTelegram.BackButton.hide();
+    }
+    openMap(territory, bubbles);
+    return;
+  }
   if (location.pathname !== "/sborki") {
     catalogObserver?.disconnect();
     catalogSeen.clear();
@@ -10464,6 +10512,7 @@ document.addEventListener("click", (e) => {
 
 // ---------- cookie-баннер (152-ФЗ: информирование об использовании cookie) ----------
 (function cookieBanner() {
+  if (miniMap) return;
   try { if (localStorage.getItem("sz_cookie_ok") === "1") return; } catch (e) { return; }
   const bar = document.createElement("div");
   bar.className = "cookie-bar";
@@ -10489,5 +10538,24 @@ document.addEventListener("click", (e) => {
 })();
 
 window.addEventListener("popstate", route);
-migrateLegacyHash();
+if (miniMap) {
+  const query = new URLSearchParams(location.search);
+  const start = query.get("tgWebAppStartParam") ||
+    (location.hash.includes("tgWebApp") && mapTelegram?.initDataUnsafe?.start_param);
+  let path = location.pathname;
+  if (start === "lyubech_bubbles") path = bubblesPath;
+  else if (start && /^map_[a-z0-9_-]+$/.test(start)) path = "/map/" + start.slice(4);
+  query.delete("tgWebAppStartParam");
+  history.replaceState(null, "", path + "?" + query.toString());
+  if (mapTelegram) {
+    if (mapTelegram.isVersionAtLeast("6.1")) {
+      mapTelegram.BackButton.onClick(() => navigate(location.pathname === bubblesPath ? "/map/lyubech" : "/map", { replace: true }));
+    }
+    mapTelegram.ready();
+    mapTelegram.expand();
+    if (mapTelegram.isVersionAtLeast("7.7")) mapTelegram.disableVerticalSwipes();
+  }
+} else {
+  migrateLegacyHash();
+}
 route();
