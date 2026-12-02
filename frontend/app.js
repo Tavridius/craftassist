@@ -4,7 +4,7 @@ const api = (p) => `${BASE}/api${p}`;
 const asset = (p) => (p ? `${BASE}/${p}` : "");
 const PERK_MAX = 5;   // максимум навыка крафта в игре (зеркало hideout.PERK_MAX)
 const miniMap = document.documentElement.classList.contains("mini-map");
-const mapTelegram = miniMap && window.Telegram?.WebApp;
+let mapTelegram = miniMap && window.Telegram?.WebApp;
 
 // ---------- Я.Метрика: целевые действия ----------
 // Цели-«JavaScript-событие» в счётчике 110585101: signup (регистрация) / login (вход).
@@ -84,7 +84,7 @@ function navigate(path, { replace = false } = {}) {
   if (miniMap && (path === "/map" || path.startsWith("/map/"))) {
     const url = new URL(path, location.origin);
     url.searchParams.set("miniapp", "1");
-    path = url.pathname + url.search;
+    path = url.pathname + url.search + (mapTelegram ? "" : location.hash);
   }
   ymSearchFlush();             // ушли с поиска — запрос считаем итоговым
   const cur = location.pathname + location.search;
@@ -10540,21 +10540,27 @@ document.addEventListener("click", (e) => {
 window.addEventListener("popstate", route);
 if (miniMap) {
   const query = new URLSearchParams(location.search);
-  const start = query.get("tgWebAppStartParam") ||
-    (location.hash.includes("tgWebApp") && mapTelegram?.initDataUnsafe?.start_param);
+  const launch = new URLSearchParams(location.hash.slice(1));
+  const start = query.get("tgWebAppStartParam") || new URLSearchParams(launch.get("tgWebAppData")).get("start_param");
   let path = location.pathname;
   if (start === "lyubech_bubbles") path = bubblesPath;
   else if (start && /^map_[a-z0-9_-]+$/.test(start)) path = "/map/" + start.slice(4);
   query.delete("tgWebAppStartParam");
-  history.replaceState(null, "", path + "?" + query.toString());
-  if (mapTelegram) {
+  history.replaceState(null, "", path + "?" + query.toString() + location.hash);
+  function connectTelegram() {
+    mapTelegram = window.Telegram?.WebApp;
+    if (!mapTelegram) return;
+    history.replaceState(null, "", location.pathname + location.search);
     if (mapTelegram.isVersionAtLeast("6.1")) {
+      if (location.pathname.split("/")[2]) mapTelegram.BackButton.show();
       mapTelegram.BackButton.onClick(() => navigate(location.pathname === bubblesPath ? "/map/lyubech" : "/map", { replace: true }));
     }
     mapTelegram.ready();
     mapTelegram.expand();
     if (mapTelegram.isVersionAtLeast("7.7")) mapTelegram.disableVerticalSwipes();
   }
+  if (mapTelegram) connectTelegram();
+  else document.getElementById("telegram-sdk").addEventListener("load", connectTelegram, { once: true });
 } else {
   migrateLegacyHash();
 }

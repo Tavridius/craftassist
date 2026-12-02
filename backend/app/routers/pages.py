@@ -153,7 +153,7 @@ def render_index(request: Request, path: str, *, title: str | None = None,
         s = _sub(r"<!-- Yandex\.Metrika counter -->.*?<!-- /Yandex\.Metrika counter -->", "", s)
         s = s.replace('<html lang="ru">', '<html lang="ru" class="mini-map on-map">', 1)
         s = s.replace("</head>", '<meta name="robots" content="noindex">\n'
-                      '<script src="https://telegram.org/js/telegram-web-app.js?65"></script>\n'
+                      '<script async id="telegram-sdk" src="https://telegram.org/js/telegram-web-app.js?65"></script>\n'
                       '</head>', 1)
         return HTMLResponse(s, headers={"Cache-Control": "no-store"})
 
