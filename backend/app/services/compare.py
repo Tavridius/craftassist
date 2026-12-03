@@ -29,6 +29,7 @@ _LOWER_BETTER = {
     "weapon.tooltip.weapon.info.aim_switch",
     "weapon.stat_factor.spread",
     "weapon.stat_factor.hip_spread",
+    "stalker.artefact_properties.factor.recoil_bonus",
     "weapon.stat_factor.recoil",
     "weapon.stat_factor.horizontal_recoil",
     "weapon.stat_factor.recoil_gain",

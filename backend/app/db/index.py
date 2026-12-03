@@ -23,6 +23,8 @@ def _id_from_path(p: str) -> str:
     return Path(p).stem
 
 
+_ARMOR_RECOIL = "stalker.artefact_properties.factor.recoil_bonus"
+
 # --- характеристики предмета (тултип) для игровой карточки ---
 # элементы без переведённого имени в базе подписываем вручную
 _CHAR_KEY_NAMES = {
@@ -32,6 +34,7 @@ _CHAR_KEY_NAMES = {
 }
 # единицы измерения по ключу стата (как в игровом интерфейсе)
 _CHAR_UNITS = {
+    _ARMOR_RECOIL: "%",
     "core.tooltip.info.weight": "кг",
     "core.tooltip.info.durability": "%",
     "core.tooltip.info.max_durability": "%",
@@ -603,6 +606,10 @@ class GameDB:
         if ck in self._char_cache:
             return self._char_cache[ck]
         rows = self._parse_chars(self._item_json(item_id))
+        # В снимках до патча EXBO от 02.12.2026 у этих двух бронек нет recoil_bonus.
+        if rows and item_id in {"g43k0", "zzjk2"} and not any(r["key"] == _ARMOR_RECOIL for r in rows):
+            rows.append({"key": _ARMOR_RECOIL, "name": "Отдача", "value": "-15", "num": -15,
+                         "unit": "%", "harmful": False, "group": "stat", "rank": False})
         doc = self._variant_json(item_id, ptn) if ptn and rows else None
         if doc:
             pool: dict[str, list[dict]] = {}
